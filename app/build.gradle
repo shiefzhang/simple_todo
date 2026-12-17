@@ -45,6 +45,13 @@ android {
         }
     }
 
+    // APK 输出文件名：simple_todo_v<版本号>.apk
+    applicationVariants.all { variant ->
+        variant.outputs.all { output ->
+            outputFileName = "simple_todo_v${variant.versionName}.apk"
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
