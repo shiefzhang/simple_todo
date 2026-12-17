@@ -1,0 +1,20 @@
+pluginManagement {
+    repositories {
+        // 腾讯云镜像优先（国内直连），google/gradlePluginPortal 兜底
+        maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        maven { url 'https://mirrors.cloud.tencent.com/nexus/repository/maven-public/' }
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "TodoApp"
+include ':app'

@@ -1,0 +1,20 @@
+# Gradle
+.gradle/
+build/
+
+# IDE
+.idea/
+*.iml
+captures/
+
+# 本机路径配置
+local.properties
+
+# 签名密钥与密码 —— 严禁入库
+signing/
+
+# WorkBuddy 内部数据
+.workbuddy/
+
+# 系统
+.DS_Store
