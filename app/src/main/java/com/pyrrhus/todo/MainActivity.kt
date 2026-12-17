@@ -11,18 +11,35 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 // ---------- 数据模型 ----------
 data class Todo(
     val id: Long,
     val text: String,
     val done: Boolean = false,
+    val createdAt: Long = id,   // 创建时间（毫秒）
+    val doneAt: Long = 0L,      // 完成时间（未完成为 0）
 )
+
+// ---------- 时间格式化：短格式，到分 ----------
+// 当天 → "14:38"；非当天 → "12-17 14:38"
+fun formatTime(ts: Long): String {
+    if (ts <= 0) return ""
+    val dayFmt = SimpleDateFormat("yyyyMMdd", Locale.getDefault())
+    val fmt = if (dayFmt.format(Date(System.currentTimeMillis())) == dayFmt.format(Date(ts)))
+        SimpleDateFormat("HH:mm", Locale.getDefault())
+    else SimpleDateFormat("MM-dd HH:mm", Locale.getDefault())
+    return fmt.format(Date(ts))
+}
 
 // ---------- 持久化：SharedPreferences + org.json（零第三方依赖） ----------
 private const val PREFS = "todos"
@@ -35,7 +52,14 @@ object TodoStore {
         val arr = JSONArray(raw)
         (0 until arr.length()).map { i ->
             val o = arr.getJSONObject(i)
-            Todo(o.getLong("id"), o.getString("text"), o.getBoolean("done"))
+            // 旧数据迁移：无 createdAt 字段时用 id（创建时的毫秒时间戳）兜底
+            Todo(
+                id = o.getLong("id"),
+                text = o.getString("text"),
+                done = o.getBoolean("done"),
+                createdAt = o.optLong("createdAt", o.getLong("id")),
+                doneAt = o.optLong("doneAt", 0L),
+            )
         }
     }.getOrDefault(emptyList())
 
@@ -46,6 +70,8 @@ object TodoStore {
                 put("id", t.id)
                 put("text", t.text)
                 put("done", t.done)
+                put("createdAt", t.createdAt)
+                put("doneAt", t.doneAt)
             })
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -77,13 +103,14 @@ fun TodoScreen() {
         TodoStore.save(context, newList)
     }
 
+    // 状态分区：待办（按创建时间倒序） / 已完成（按完成时间倒序）
+    val pending = todos.filter { !it.done }.sortedByDescending { it.createdAt }
+    val finished = todos.filter { it.done }.sortedByDescending { it.doneAt }
+    val doneCount = finished.size
+
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text("极简待办", fontWeight = FontWeight.SemiBold)
-                }
-            )
+            TopAppBar(title = { Text("极简待办", fontWeight = FontWeight.SemiBold) })
         }
     ) { padding ->
         Column(
@@ -110,9 +137,8 @@ fun TodoScreen() {
                     onClick = {
                         val text = input.trim()
                         if (text.isNotEmpty()) {
-                            mutate(
-                                listOf(Todo(System.currentTimeMillis(), text)) + todos
-                            )
+                            val now = System.currentTimeMillis()
+                            mutate(listOf(Todo(id = now, text = text, createdAt = now)) + todos)
                             input = ""
                         }
                     },
@@ -122,21 +148,55 @@ fun TodoScreen() {
                 }
             }
 
-            val doneCount = todos.count { it.done }
-
-            // 列表
+            // 两个状态分区
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
             ) {
-                items(todos, key = { it.id }) { todo ->
+                // ── 待办列表 ──
+                item(key = "header_pending") {
+                    SectionHeader(
+                        title = "待办",
+                        count = pending.size,
+                        modifier = Modifier.padding(top = 4.dp, bottom = 4.dp)
+                    )
+                }
+                items(pending, key = { "p_${it.id}" }) { todo ->
                     TodoRow(
                         todo = todo,
                         onToggle = { checked ->
-                            mutate(todos.map { if (it.id == todo.id) it.copy(done = checked) else it })
+                            mutate(todos.map {
+                                if (it.id == todo.id)
+                                    it.copy(done = checked, doneAt = if (checked) System.currentTimeMillis() else 0L)
+                                else it
+                            })
                         },
                         onDelete = { mutate(todos.filter { it.id != todo.id }) },
                     )
+                }
+
+                // ── 完成列表 ──
+                if (finished.isNotEmpty()) {
+                    item(key = "header_done") {
+                        SectionHeader(
+                            title = "已完成",
+                            count = doneCount,
+                            modifier = Modifier.padding(top = 12.dp, bottom = 4.dp)
+                        )
+                    }
+                    items(finished, key = { "d_${it.id}" }) { todo ->
+                        TodoRow(
+                            todo = todo,
+                            onToggle = { checked ->
+                                mutate(todos.map {
+                                    if (it.id == todo.id)
+                                        it.copy(done = checked, doneAt = if (checked) System.currentTimeMillis() else 0L)
+                                    else it
+                                })
+                            },
+                            onDelete = { mutate(todos.filter { it.id != todo.id }) },
+                        )
+                    }
                 }
             }
 
@@ -149,7 +209,7 @@ fun TodoScreen() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "共 ${todos.size} 项 · 未完成 ${todos.size - doneCount}",
+                        "共 ${todos.size} 项 · 未完成 ${pending.size}",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f)
                     )
@@ -161,6 +221,27 @@ fun TodoScreen() {
                 }
             }
         }
+    }
+}
+
+@Composable
+fun SectionHeader(title: String, count: Int, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(
+            "$count",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+        )
     }
 }
 
@@ -177,16 +258,28 @@ fun TodoRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Checkbox(checked = todo.done, onCheckedChange = onToggle)
-        Text(
-            text = todo.text,
+        Column(
             modifier = Modifier
                 .weight(1f)
-                .padding(end = 8.dp),
-            style = MaterialTheme.typography.bodyLarge,
-            textDecoration = if (todo.done) TextDecoration.LineThrough else null,
-            color = if (todo.done) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.onSurface
-        )
+                .padding(end = 8.dp)
+        ) {
+            Text(
+                text = todo.text,
+                style = MaterialTheme.typography.bodyLarge,
+                textDecoration = if (todo.done) TextDecoration.LineThrough else null,
+                color = if (todo.done) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // 时间行：创建时间；已完成时改显完成时间
+            Text(
+                text = if (todo.done) "完成于 ${formatTime(todo.doneAt)}"
+                       else "创建于 ${formatTime(todo.createdAt)}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+            )
+        }
         TextButton(onClick = onDelete) {
             Text("删")
         }
